@@ -217,6 +217,13 @@ class TestVersao(unittest.TestCase):
         self.assertLess(v('1.9.0'), v('1.10.0'))
         self.assertEqual(v('v2'), (2, 0, 0))
 
+    def test_ambiente_limpo_para_o_exe_novo(self):
+        temp = r'C:\Users\x\AppData\Local\Temp\_MEI1234'
+        amb = atualizacao.ambiente_limpo({
+            '_PYI_APPLICATION_HOME_DIR': temp, '_PYI_PARENT_PROCESS_LEVEL': '1', '_MEIPASS2': temp,
+            'TCL_LIBRARY': temp + r'\_tcl_data', 'PATH': temp + r';C:\Windows\system32', 'USERNAME': 'x'}, temp)
+        self.assertEqual(amb, {'PATH': r'C:\Windows\system32', 'USERNAME': 'x', 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
+
 
 if __name__ == '__main__':
     unittest.main()
