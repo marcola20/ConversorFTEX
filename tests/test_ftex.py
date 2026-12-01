@@ -184,6 +184,13 @@ class TestKitserver(unittest.TestCase):
             self.assertEqual([(k.pasta, k.novo) for k in kitserver.carregar_kits(novo)],
                              [('p2', False), ('g1', False), ('p1', True)])
 
+    def test_trocar_valor(self):
+        t = kitserver._trocar_valor
+        self.assertEqual(t('LegNumbersFile=\r\n', 'whi_back'), 'LegNumbersFile=whi_back\r\n')
+        self.assertEqual(t('NameFontFile=', 'whi_name'), 'NameFontFile=whi_name')
+        self.assertEqual(t('Collar=7      ; 1 to 130\n', '9'), 'Collar=9      ; 1 to 130\n')
+        self.assertEqual(t('KitFile_srm=u1_srm\r\n', ''), 'KitFile_srm=\r\n')
+
     def test_registrar_respeita_secoes_e_nomes_proprios(self):
         with tempfile.TemporaryDirectory() as d:
             time_dir = os.path.join(d, 'Time')

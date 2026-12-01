@@ -193,7 +193,8 @@ def _chave(linha):
 
 def _trocar_valor(linha, valor):
     """Troca o valor de 'Chave=valor   ; comentário', mantendo o comentário e o fim de linha."""
-    m = re.match(r'([^=]*=\s*)([^;\r\n]*?)(\s*(?:;[^\r\n]*)?)(\r?\n?)$', linha)
+    # [ \t] e não \s: com valor vazio ('Chave=\r\n') o \s engolia o fim de linha e o valor ia parar na linha de baixo
+    m = re.match(r'([^=]*=[ \t]*)([^;\r\n]*?)([ \t]*(?:;[^\r\n]*)?)(\r?\n?)$', linha)
     return m.group(1) + valor + m.group(3) + m.group(4) if m else linha
 
 
