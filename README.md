@@ -25,6 +25,17 @@ O programa avisa sozinho quando sai uma versão nova e se atualiza com um clique
 
 Só a textura (`.ftex`) é trocada. Gola, cores do menu e fonte dos números continuam no `config.txt` do uniforme.
 
+### Time que ainda não tem uniforme no kit-server
+
+A lista mostra todos os times do `map.txt`. Os que ainda não têm pasta no kit-server aparecem em cinza com **(sem uniforme)**: no jogo eles usam a camisa original do patch.
+
+Para esses times o conversor oferece `p1`, `p2` e `g1` como **novo**. Ao instalar, ele:
+
+- cria a pasta do uniforme copiando o `config.txt` (e as fontes de número) de outro time, de preferência da mesma liga;
+- grava a camisa e coloca o uniforme no `order.ini` / `gk_order.ini` (o `p1` sempre antes do `p2`).
+
+Gola, cores do menu e números vêm do time usado como modelo (o nome aparece na confirmação): ajuste no `config.txt` se quiser. **Desfazer última troca** num uniforme criado assim apaga a pasta e tira o uniforme do `order.ini`. O kit-server só troca a camisa de times licenciados no patch.
+
 ### Outras conversões (aba **Converter arquivo**)
 
 - **Imagem → FTEX**: PNG, JPG ou WEBP para `.ftex`, salvando onde você quiser.

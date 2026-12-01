@@ -100,16 +100,114 @@ class TestKitserver(unittest.TestCase):
                 f.write('p1\n')
             self.assertEqual(kitserver.achar_kit_server(d), os.path.normpath(ks))
             times = kitserver.carregar_times(ks)
-            self.assertEqual([t.id for t in times], [123])
-            kits = kitserver.carregar_kits(times[0])
+            self.assertEqual([(t.id, t.existe) for t in times], [(999, False), (123, True)])
+            kits = kitserver.carregar_kits(times[1])
             self.assertEqual(kits[0].kit_file, 'u0123p1')
             self.assertTrue(kits[0].em_uso)
+            self.assertEqual([k.pasta for k in kits if k.novo], ['p2', 'g1'])
             ftex.write_image(imagem_teste(16), kits[0].ftex)
             original = ler(kits[0].ftex)
             self.assertIsNotNone(kitserver.fazer_backup(kits[0]))
             ftex.write_image(Image.new('RGBA', (16, 16), (1, 2, 3, 255)), kits[0].ftex)
             kitserver.restaurar_ultimo_backup(kits[0])
             self.assertEqual(ler(kits[0].ftex), original)
+
+    def _kit_server(self, d):
+        ks = os.path.join(d, 'kit-server')
+        modelo = os.path.join(ks, 'Liga B', 'Modelo')
+        for pasta, kit_file, numeros in (('p1', 'u0050p1', 'whi_back'), ('g1', 'u0050g1', 'bla_back')):
+            os.makedirs(os.path.join(modelo, pasta))
+            with open(os.path.join(modelo, pasta, 'config.txt'), 'w', encoding='utf-8', newline='') as f:
+                f.write('; shirt parameters\r\nCollar=7                 ; 1 to 130\r\n'
+                        f'KitFile={kit_file}\r\nKitFile_srm={kit_file}_srm\r\n'
+                        f'BackNumbersFile={numeros}          ; numeros\r\nChestNumbersFile=\r\n')
+            with open(os.path.join(modelo, pasta, numeros + '.ftex'), 'wb') as f:
+                f.write(b'numeros')
+        with open(os.path.join(modelo, 'order.ini'), 'w', encoding='utf-8-sig') as f:
+            f.write('p1\r\n')
+        with open(os.path.join(modelo, 'gk_order.ini'), 'w', encoding='utf-8-sig') as f:
+            f.write('g1')
+        with open(os.path.join(ks, 'map.txt'), 'w', encoding='utf-8') as f:
+            f.write('50,"Liga B\\Modelo"\n'
+                    '7, "Liga B\\Sem Pasta"   # comentario\n'
+                    '8,"Outra\\Sem Aspa\n')
+        return ks
+
+    def test_lista_times_sem_pasta(self):
+        with tempfile.TemporaryDirectory() as d:
+            times = kitserver.carregar_times(self._kit_server(d))
+            self.assertEqual([(t.caminho_rel, t.existe) for t in times],
+                             [('Liga B\\Modelo', True), ('Liga B\\Sem Pasta', False), ('Outra\\Sem Aspa', False)])
+            kits = kitserver.carregar_kits(times[1])
+            self.assertEqual([(k.pasta, k.kit_file, k.novo) for k in kits],
+                             [('p1', 'u0007p1', True), ('p2', 'u0007p2', True), ('g1', 'u0007g1', True)])
+
+    def test_criar_registrar_e_remover_kit(self):
+        with tempfile.TemporaryDirectory() as d:
+            ks = self._kit_server(d)
+            times = kitserver.carregar_times(ks)
+            novo = times[1]
+            kits = {k.pasta: k for k in kitserver.carregar_kits(novo)}
+
+            # p2 primeiro, depois p1: no order.ini o p1 tem que ficar antes (é o 1º uniforme)
+            for pasta in ('p2', 'p1', 'g1'):
+                kit = kits[pasta]
+                modelo = kitserver.achar_modelo(times, novo, pasta)
+                self.assertEqual(os.path.basename(modelo.caminho), 'g1' if kit.goleiro else 'p1')
+                kitserver.criar_kit(kit, modelo)
+                ftex.write_image(imagem_teste(16), kit.ftex)
+                kitserver.registrar_kit(kit)
+
+            with open(os.path.join(novo.caminho, 'order.ini'), encoding='utf-8', newline='') as f:
+                self.assertEqual(f.read(), 'p1\r\np2\r\n')
+            with open(os.path.join(novo.caminho, 'gk_order.ini'), encoding='utf-8', newline='') as f:
+                self.assertEqual(f.read(), 'g1\r\n')
+            with open(os.path.join(novo.caminho, 'p2', 'config.txt'), encoding='utf-8', newline='') as f:
+                cfg = f.read()
+            self.assertIn('Collar=7                 ; 1 to 130\r\n', cfg)
+            self.assertIn('KitFile=u0007p2\r\n', cfg)
+            self.assertIn('KitFile_srm=\r\n', cfg)
+            self.assertTrue(os.path.isfile(os.path.join(novo.caminho, 'p2', 'whi_back.ftex')))
+            self.assertTrue(os.path.isfile(os.path.join(novo.caminho, 'g1', 'bla_back.ftex')))
+
+            reais = kitserver.carregar_kits(novo)
+            self.assertTrue(novo.existe)
+            self.assertEqual([(k.pasta, k.em_uso, k.novo) for k in reais],
+                             [('p1', True, False), ('p2', True, False), ('g1', True, False)])
+            self.assertTrue(all(k.criado_pelo_conversor for k in reais))
+            self.assertFalse(kitserver.carregar_kits(times[0])[0].criado_pelo_conversor)
+
+            self.assertTrue(kitserver.remover_kit_criado(reais[0]))
+            self.assertFalse(os.path.exists(reais[0].caminho))
+            with open(os.path.join(novo.caminho, 'order.ini'), encoding='utf-8', newline='') as f:
+                self.assertEqual(f.read(), 'p2\r\n')
+            self.assertEqual([(k.pasta, k.novo) for k in kitserver.carregar_kits(novo)],
+                             [('p2', False), ('g1', False), ('p1', True)])
+
+    def test_registrar_respeita_secoes_e_nomes_proprios(self):
+        with tempfile.TemporaryDirectory() as d:
+            time_dir = os.path.join(d, 'Time')
+            os.makedirs(time_dir)
+            with open(os.path.join(time_dir, 'order.ini'), 'w', encoding='utf-8-sig', newline='') as f:
+                f.write('p2\n[copa]\np9\n')
+            kitserver.registrar_kit(kitserver.Kit('p1', os.path.join(time_dir, 'p1'), 'x', True, novo=True, gk=False))
+            kitserver.registrar_kit(kitserver.Kit('p3', os.path.join(time_dir, 'p3'), 'x', True, novo=True, gk=False))
+            with open(os.path.join(time_dir, 'order.ini'), encoding='utf-8', newline='') as f:
+                self.assertEqual(f.read(), 'p1\np2\np3\n[copa]\np9\n')
+
+            # time com pastas de nome próprio (ex.: Corinthiansp12008): não oferece p1/p2 novos
+            outro = os.path.join(d, 'Outro')
+            for pasta in ('Timep12008', 'Timeg12008'):
+                os.makedirs(os.path.join(outro, pasta))
+                with open(os.path.join(outro, pasta, 'config.txt'), 'w') as f:
+                    f.write(f'KitFile={pasta}\n')
+            with open(os.path.join(outro, 'order.ini'), 'w') as f:
+                f.write('Timep12008\n')
+            with open(os.path.join(outro, 'gk_order.ini'), 'w') as f:
+                f.write('Timeg12008\n')
+            kits = kitserver.carregar_kits(kitserver.Time(1, 'Liga\\Outro', outro))
+            self.assertEqual([(k.pasta, k.goleiro, k.novo) for k in kits],
+                             [('Timep12008', False, False), ('Timeg12008', True, False)])
 
 
 class TestVersao(unittest.TestCase):

@@ -253,20 +253,28 @@ class App(tk.Tk):
         self.prefs['kit_server'] = ks
         salvar_preferencias(self.prefs)
         self._filtrar_times()
-        self._status(f'{len(self.times)} times encontrados no kit-server.')
+        sem = sum(not t.existe for t in self.times)
+        self._status(f'{len(self.times)} times no map.txt' + (f' ({sem} ainda sem uniforme no kit-server).' if sem else '.'))
 
-    def _filtrar_times(self):
+    def _filtrar_times(self, manter=None):
         termo = self.var_busca.get().strip().lower()
         self.times_filtrados = [t for t in self.times if termo in t.caminho_rel.lower()]
         self.lista_times.delete(0, 'end')
-        for t in self.times_filtrados:
-            self.lista_times.insert('end', f'{t.nome}   ·   {t.liga}')
+        for i, t in enumerate(self.times_filtrados):
+            if t.existe:
+                self.lista_times.insert('end', f'{t.nome}   ·   {t.liga}')
+            else:
+                self.lista_times.insert('end', f'{t.nome}   ·   {t.liga}   (sem uniforme)')
+                self.lista_times.itemconfigure(i, foreground='#888')
+            if t is manter:
+                self.lista_times.selection_set(i)
+                self.lista_times.see(i)
 
     def _time_atual(self):
         sel = self.lista_times.curselection()
         return self.times_filtrados[sel[0]] if sel else None
 
-    def _time_escolhido(self):
+    def _time_escolhido(self, pasta_kit=None):
         t = self._time_atual()
         if not t:
             return
@@ -276,12 +284,13 @@ class App(tk.Tk):
             messagebox.showerror(TITULO, str(e))
             return
         self.combo_kits['values'] = [k.rotulo for k in kits]
-        if kits:
-            self.combo_kits.current(0)
-            self._kit_escolhido()
-        else:
+        if not kits:
             self.combo_kits.set('')
             self._mostrar(self.prev_atual, None, 'atual', 'Nenhum uniforme com config.txt')
+            return
+        pastas = [k.pasta for k in kits]
+        self.combo_kits.current(pastas.index(pasta_kit) if pasta_kit in pastas else 0)
+        self._kit_escolhido()
 
     def _kit_atual(self):
         t = self._time_atual()
@@ -291,6 +300,12 @@ class App(tk.Tk):
     def _kit_escolhido(self):
         kit = self._kit_atual()
         if not kit:
+            return
+        if kit.novo:
+            self._mostrar(self.prev_atual, None, 'atual',
+                          'Este time não tem uniforme no kit-server:\n'
+                          'no jogo aparece a camisa original.\n\n'
+                          f'Ao instalar, o conversor cria a pasta {kit.pasta}.')
             return
         if not os.path.isfile(kit.ftex):
             self._mostrar(self.prev_atual, None, 'atual', f'{kit.kit_file}.ftex\nnão existe nesta pasta')
@@ -340,9 +355,27 @@ class App(tk.Tk):
         if not png:
             return messagebox.showwarning(TITULO, 'Escolha o PNG da nova camisa.')
         t = self._time_atual()
-        if not messagebox.askyesno(TITULO, f'Trocar a camisa de {t.nome} ({kit.pasta})?\n\n'
-                                           f'Arquivo: {kit.ftex}\n\nA camisa atual vai para a pasta de backup.\n'
-                                           'Deixe o PES fechado (ou troque de partida) para ver a mudança.'):
+        modelo = None
+        if kit.novo:
+            modelo = kitserver.achar_modelo(self.times, t, kit.pasta)
+            if not modelo:
+                return messagebox.showerror(TITULO, 'Não achei nenhum outro time com uniforme de '
+                                                    f'{"goleiro" if kit.goleiro else "jogador"} para usar de modelo.')
+            nome_modelo = os.path.relpath(modelo.caminho, self.kit_server)
+            aviso_ordem = ''
+            if not kit.goleiro and not any(not k.goleiro and not k.novo for k in t.kits):
+                aviso_ordem = ('\n\nComo o time ainda não tem outro uniforme de jogador no kit-server, '
+                               'esta camisa vai ser usada como 1º uniforme.')
+            pergunta = (f'{t.nome} ainda não tem o uniforme {kit.pasta} no kit-server. Criar agora?\n\n'
+                        f'Pasta: {kit.caminho}\n\n'
+                        f'Gola, cores do menu e fonte dos números vêm de outro time, usado como modelo:\n{nome_modelo}\n'
+                        f'Dá para ajustar depois no config.txt do uniforme.{aviso_ordem}\n\n'
+                        'Deixe o PES fechado (ou troque de partida) para ver a mudança.')
+        else:
+            pergunta = (f'Trocar a camisa de {t.nome} ({kit.pasta})?\n\n'
+                        f'Arquivo: {kit.ftex}\n\nA camisa atual vai para a pasta de backup.\n'
+                        'Deixe o PES fechado (ou troque de partida) para ver a mudança.')
+        if not messagebox.askyesno(TITULO, pergunta):
             return
         tamanho = self.var_tamanho.get()
         self.prefs['tamanho'] = tamanho
@@ -350,24 +383,53 @@ class App(tk.Tk):
 
         def trabalho(prog):
             img = preparar_imagem(png, tamanho)
+            if modelo:
+                kitserver.criar_kit(kit, modelo)
+                try:
+                    ftex.write_image(img, kit.ftex, prog)
+                    kitserver.registrar_kit(kit)  # só entra no order.ini depois que o .ftex existe
+                except Exception:
+                    kitserver.remover_kit_criado(kit)
+                    raise
+                return img, None
             backup = kitserver.fazer_backup(kit)
             ftex.write_image(img, kit.ftex, prog)
             return img, backup
 
         def pronto(res):
             img, backup = res
+            if modelo:
+                self._filtrar_times(manter=t)
+                self._time_escolhido(pasta_kit=kit.pasta)
             self._mostrar(self.prev_atual, img, 'atual')
-            msg = f'Camisa instalada em {t.nome} ({kit.pasta}), {img.size[0]}x{img.size[1]}.'
+            msg = (f'Uniforme {kit.pasta} criado em {t.nome}' if modelo else f'Camisa instalada em {t.nome} ({kit.pasta})')
+            msg += f', {img.size[0]}x{img.size[1]}.'
             self._status(msg)
-            messagebox.showinfo(TITULO, msg + (f'\n\nBackup da antiga:\n{backup}' if backup else ''))
+            extra = f'\n\nBackup da antiga:\n{backup}' if backup else ''
+            if modelo:
+                extra = (f'\n\nPasta: {kit.caminho}\n\n"Desfazer última troca" apaga este uniforme novo.\n'
+                         'Se o jogo continuar com a camisa original, o time pode estar sem licença '
+                         'no patch: o kit-server só troca camisa de time licenciado.')
+            messagebox.showinfo(TITULO, msg + extra)
 
-        self._rodar(trabalho, pronto, 'Convertendo e instalando...')
+        self._rodar(trabalho, pronto, 'Criando uniforme e instalando...' if modelo else 'Convertendo e instalando...')
 
     def _desfazer(self):
         kit = self._kit_atual()
-        if not kit:
+        if not kit or kit.novo:
             return
         backups = kitserver.listar_backups(kit)
+        if not backups and kit.criado_pelo_conversor:
+            if not messagebox.askyesno(TITULO, f'Este uniforme ({kit.pasta}) foi criado pelo conversor.\n\n'
+                                               f'Apagar a pasta {kit.caminho} e tirar o {kit.pasta} do order.ini?\n'
+                                               'No jogo volta a aparecer a camisa original.'):
+                return
+            t = self._time_atual()
+            kitserver.remover_kit_criado(kit)
+            self._filtrar_times(manter=t)
+            self._time_escolhido(pasta_kit=kit.pasta)
+            self._status(f'Uniforme {kit.pasta} de {t.nome} removido.')
+            return
         if not backups:
             return messagebox.showinfo(TITULO, 'Não há backup deste uniforme feito pelo conversor.')
         if not messagebox.askyesno(TITULO, f'Voltar a camisa anterior?\n\n{os.path.basename(backups[-1])}'):
@@ -378,8 +440,12 @@ class App(tk.Tk):
 
     def _abrir_pasta_kit(self):
         kit = self._kit_atual()
-        if kit:
-            os.startfile(kit.caminho)
+        if not kit:
+            return
+        pasta = kit.caminho
+        while not os.path.isdir(pasta) and os.path.dirname(pasta) != pasta:
+            pasta = os.path.dirname(pasta)  # uniforme ainda não criado: abre a pasta mais próxima que existe
+        os.startfile(pasta)
 
     # ---------- aba converter ----------
     def _converter_png(self):
